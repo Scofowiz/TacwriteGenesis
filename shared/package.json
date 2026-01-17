@@ -1,0 +1,25 @@
+{
+  "name": "@tacwrite/shared",
+  "version": "0.1.0",
+  "description": "Shared types, schemas, and utilities for TacWrite",
+  "type": "module",
+  "main": "./types/index.ts",
+  "types": "./types/index.ts",
+  "exports": {
+    ".": "./types/index.ts",
+    "./types": "./types/index.ts",
+    "./types/*": "./types/*",
+    "./schemas": "./schemas/index.ts",
+    "./schemas/*": "./schemas/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.2"
+  }
+}

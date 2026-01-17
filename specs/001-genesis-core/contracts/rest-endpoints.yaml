@@ -1,0 +1,688 @@
+# TacWrite Genesis Core - REST API Endpoints
+# For operations not suitable for GraphQL (file uploads, webhooks, health checks)
+# Generated from spec.md and data-model.md
+# Date: 2026-01-17
+
+openapi: 3.1.0
+info:
+  title: TacWrite REST API
+  version: 1.0.0
+  description: |
+    REST endpoints for TacWrite operations that require REST semantics:
+    - File uploads (binary data)
+    - Webhooks (external integrations)
+    - Health checks (infrastructure)
+    - Service Worker sync (offline queue)
+    
+    Most application logic is handled via GraphQL. See graphql-schema.graphql.
+  contact:
+    name: TacWrite API Support
+    email: api@tacwrite.com
+
+servers:
+  - url: https://api.tacwrite.com/v1
+    description: Production
+  - url: https://api.staging.tacwrite.com/v1
+    description: Staging
+  - url: http://localhost:8000/v1
+    description: Local Development
+
+tags:
+  - name: Health
+    description: Service health and status
+  - name: Auth
+    description: Authentication (REST alternatives)
+  - name: Sync
+    description: Offline sync and Service Worker support
+  - name: Files
+    description: File uploads and downloads
+  - name: Webhooks
+    description: External webhook handlers
+  - name: Export
+    description: Document export in various formats
+
+paths:
+  # ============================================================================
+  # HEALTH
+  # ============================================================================
+  
+  /health:
+    get:
+      tags: [Health]
+      summary: Basic health check
+      description: Returns OK if the service is running
+      operationId: healthCheck
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: Service unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /health/ready:
+    get:
+      tags: [Health]
+      summary: Readiness check
+      description: Returns OK if the service is ready to accept traffic (DB connected, etc.)
+      operationId: readinessCheck
+      responses:
+        '200':
+          description: Service is ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+        '503':
+          description: Service not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+
+  /health/live:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      description: Returns OK if the service process is alive
+      operationId: livenessCheck
+      responses:
+        '200':
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  # ============================================================================
+  # SYNC (Service Worker / Offline)
+  # ============================================================================
+
+  /sync/push:
+    post:
+      tags: [Sync]
+      summary: Push offline changes
+      description: |
+        Batch push pending changes from Service Worker offline queue.
+        Used when device comes back online.
+      operationId: syncPush
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncPushRequest'
+      responses:
+        '200':
+          description: Sync completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncPushResponse'
+        '207':
+          description: Partial success (some operations failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncPushResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /sync/pull:
+    get:
+      tags: [Sync]
+      summary: Pull remote changes
+      description: |
+        Get all document changes since last sync.
+        Used by Service Worker to update local IndexedDB.
+      operationId: syncPull
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: since
+          in: query
+          description: ISO 8601 timestamp of last sync
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: documentIds
+          in: query
+          description: Specific document IDs to check (comma-separated)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Changes since last sync
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncPullResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /sync/status:
+    get:
+      tags: [Sync]
+      summary: Get sync status
+      description: Check current sync state for all documents
+      operationId: syncStatus
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current sync status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncStatusResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ============================================================================
+  # FILES
+  # ============================================================================
+
+  /files/avatar:
+    post:
+      tags: [Files]
+      summary: Upload user avatar
+      description: Upload a new profile picture
+      operationId: uploadAvatar
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Image file (PNG, JPG, WebP, max 5MB)
+              required:
+                - file
+      responses:
+        '200':
+          description: Avatar uploaded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  avatarUrl:
+                    type: string
+                    format: uri
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: File too large
+
+  /files/import:
+    post:
+      tags: [Files]
+      summary: Import document from file
+      description: |
+        Import a document from an external file format.
+        Supports: .docx, .md, .txt, .rtf, .odt
+      operationId: importDocument
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Document file to import
+                title:
+                  type: string
+                  description: Optional title override
+                format:
+                  type: string
+                  enum: [prose, essay, report, creative, custom]
+                  default: prose
+              required:
+                - file
+      responses:
+        '201':
+          description: Document imported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResult'
+        '400':
+          description: Unsupported file format
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: File too large (max 10MB)
+
+  # ============================================================================
+  # EXPORT
+  # ============================================================================
+
+  /export/{documentId}:
+    get:
+      tags: [Export]
+      summary: Export document
+      description: Export a document to various formats
+      operationId: exportDocument
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [docx, pdf, md, txt, html]
+        - name: includeComments
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: includeVersionHistory
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Document file
+          content:
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            text/markdown:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+            text/html:
+              schema:
+                type: string
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: 'attachment; filename="document.docx"'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ============================================================================
+  # WEBHOOKS
+  # ============================================================================
+
+  /webhooks/stripe:
+    post:
+      tags: [Webhooks]
+      summary: Stripe webhook handler
+      description: Handle Stripe payment events
+      operationId: stripeWebhook
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Stripe event payload
+      responses:
+        '200':
+          description: Webhook processed
+        '400':
+          description: Invalid signature
+
+  /webhooks/provider-callback:
+    post:
+      tags: [Webhooks]
+      summary: BYoK provider callback handler
+      description: Handle provider cost tracking and error callbacks from user-configured AI providers
+      operationId: providerCallback
+      security:
+        - webhookSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProviderCallback'
+      responses:
+        '200':
+          description: Callback processed
+
+  # ============================================================================
+  # AI (Streaming - REST for SSE support)
+  # ============================================================================
+
+  /ai/stream/{sessionId}:
+    get:
+      tags: [AI]
+      summary: Stream AI response
+      description: |
+        Server-Sent Events stream for AI generation.
+        Alternative to GraphQL subscription for simpler client implementation.
+      operationId: streamAI
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  event: content
+                  data: {"text": "...", "iteration": 1}
+                  
+                  event: quality
+                  data: {"score": 7.5, "iteration": 1}
+                  
+                  event: complete
+                  data: {"finalScore": 8.2, "totalTokens": 150}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Session not found
+
+# ============================================================================
+# COMPONENTS
+# ============================================================================
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    webhookSecret:
+      type: apiKey
+      in: header
+      name: X-Webhook-Secret
+
+  responses:
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    
+    RateLimited:
+      description: Too many requests
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Seconds until retry allowed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+        details:
+          type: object
+      required:
+        - error
+        - message
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded, unhealthy]
+        version:
+          type: string
+        uptime:
+          type: integer
+          description: Seconds since start
+        timestamp:
+          type: string
+          format: date-time
+
+    ReadinessResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ready, not_ready]
+        checks:
+          type: object
+          properties:
+            database:
+              type: string
+              enum: [ok, error]
+            redis:
+              type: string
+              enum: [ok, error]
+            arq:
+              type: string
+              enum: [ok, error]
+
+    SyncPushRequest:
+      type: object
+      properties:
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncOperation'
+        clientTimestamp:
+          type: string
+          format: date-time
+      required:
+        - operations
+        - clientTimestamp
+
+    SyncOperation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        documentId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [create, update, delete]
+        crdtUpdate:
+          type: string
+          format: byte
+          description: Base64-encoded Yjs update
+        timestamp:
+          type: string
+          format: date-time
+      required:
+        - id
+        - documentId
+        - type
+        - timestamp
+
+    SyncPushResponse:
+      type: object
+      properties:
+        processed:
+          type: integer
+        failed:
+          type: integer
+        conflicts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncConflict'
+        serverTimestamp:
+          type: string
+          format: date-time
+
+    SyncConflict:
+      type: object
+      properties:
+        documentId:
+          type: string
+          format: uuid
+        operationId:
+          type: string
+          format: uuid
+        serverVersion:
+          type: string
+          format: byte
+          description: Base64-encoded server CRDT state
+        reason:
+          type: string
+
+    SyncPullResponse:
+      type: object
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncDocument'
+        serverTimestamp:
+          type: string
+          format: date-time
+
+    SyncDocument:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        crdtState:
+          type: string
+          format: byte
+        updatedAt:
+          type: string
+          format: date-time
+        deleted:
+          type: boolean
+
+    SyncStatusResponse:
+      type: object
+      properties:
+        documents:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              syncStatus:
+                type: string
+                enum: [synced, pending, conflict]
+              lastSyncAt:
+                type: string
+                format: date-time
+
+    ImportResult:
+      type: object
+      properties:
+        documentId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        wordCount:
+          type: integer
+        format:
+          type: string
+        warnings:
+          type: array
+          items:
+            type: string
+          description: Any conversion warnings
+
+    ProviderCallback:
+      type: object
+      properties:
+        event:
+          type: string
+          enum: [success, failure, cost_update]
+        session_id:
+          type: string
+        model:
+          type: string
+        provider:
+          type: string
+        input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+        cost:
+          type: number
+        error:
+          type: string

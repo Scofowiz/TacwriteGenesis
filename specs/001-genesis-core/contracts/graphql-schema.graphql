@@ -1,0 +1,722 @@
+# TacWrite Genesis Core - GraphQL Schema
+# Generated from spec.md and data-model.md
+# Date: 2026-01-17
+
+# ============================================================================
+# SCALARS & ENUMS
+# ============================================================================
+
+scalar DateTime
+scalar UUID
+scalar Bytes
+scalar JSON
+
+enum UserTier {
+  FREE
+  PREMIUM
+  ENTERPRISE
+}
+
+enum DocumentFormat {
+  PROSE
+  ESSAY
+  REPORT
+  CREATIVE
+  CUSTOM
+}
+
+enum SyncStatus {
+  SYNCED
+  PENDING
+  CONFLICT
+}
+
+enum VersionSource {
+  AUTO
+  MANUAL
+  AI
+  COLLABORATION
+}
+
+enum AIMode {
+  ENHANCE
+  GRAMMAR
+  STYLE
+  GENERATE
+  REWRITE
+  SUMMARIZE
+}
+
+enum AISessionStatus {
+  ACTIVE
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum EventCategory {
+  DOCUMENT
+  AI
+  LEARNING
+  SUBSCRIPTION
+  SYSTEM
+}
+
+enum LearningCategory {
+  GRAMMAR
+  STYLE
+  ACADEMIC
+  CREATIVE
+  PROFESSIONAL
+}
+
+enum LearningDifficulty {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum LearningStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+# ============================================================================
+# USER TYPES
+# ============================================================================
+
+type User {
+  id: UUID!
+  email: String!
+  displayName: String!
+  avatarUrl: String
+  timezone: String!
+  tier: UserTier!
+  subscriptionExpiresAt: DateTime
+  aiTrainingConsent: Boolean!
+  analyticsEnabled: Boolean!
+  mfaEnabled: Boolean!
+  lastLoginAt: DateTime
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  
+  # Relationships
+  documents(first: Int, after: String, archived: Boolean): DocumentConnection!
+  aiSessions(first: Int, after: String): AISessionConnection!
+  learningProgress: [LearningProgress!]!
+  
+  # Aggregates
+  totalDocuments: Int!
+  totalWordCount: Int!
+  aiUsageThisMonth: AIUsageStats!
+}
+
+type AIUsageStats {
+  sessionsCount: Int!
+  tokensUsed: Int!
+  estimatedCost: Float!
+  remainingQuota: Int # null for unlimited
+}
+
+input UpdateUserInput {
+  displayName: String
+  timezone: String
+  aiTrainingConsent: Boolean
+  analyticsEnabled: Boolean
+}
+
+input UpdatePasswordInput {
+  currentPassword: String!
+  newPassword: String!
+}
+
+# ============================================================================
+# DOCUMENT TYPES
+# ============================================================================
+
+type Document {
+  id: UUID!
+  title: String!
+  wordCount: Int!
+  format: DocumentFormat!
+  tags: [String!]!
+  isArchived: Boolean!
+  isPinned: Boolean!
+  syncStatus: SyncStatus!
+  lastSyncAt: DateTime
+  isShared: Boolean!
+  shareToken: String
+  aiSummary: String
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  
+  # Content (expensive - only fetch when needed)
+  content: DocumentContent
+  
+  # Relationships
+  versions(first: Int, after: String, source: VersionSource): VersionConnection!
+  currentVersion: Version
+  aiSessions(first: Int, after: String): AISessionConnection!
+  collaborators: [Collaborator!]!
+  
+  # Owner
+  owner: User!
+}
+
+type DocumentContent {
+  crdtState: Bytes!
+  plainText: String!
+  htmlPreview: String!
+}
+
+type DocumentConnection {
+  edges: [DocumentEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type DocumentEdge {
+  node: Document!
+  cursor: String!
+}
+
+input CreateDocumentInput {
+  title: String!
+  format: DocumentFormat = PROSE
+  tags: [String!]
+  initialContent: String
+}
+
+input UpdateDocumentInput {
+  title: String
+  format: DocumentFormat
+  tags: [String!]
+  isArchived: Boolean
+  isPinned: Boolean
+}
+
+input SyncDocumentInput {
+  documentId: UUID!
+  crdtUpdate: Bytes!
+  lastSyncAt: DateTime!
+}
+
+type SyncDocumentResult {
+  document: Document!
+  conflictResolved: Boolean!
+  serverUpdate: Bytes # If server has newer changes
+}
+
+# ============================================================================
+# VERSION TYPES
+# ============================================================================
+
+type Version {
+  id: UUID!
+  versionNumber: Int!
+  label: String
+  source: VersionSource!
+  wordCountDelta: Int!
+  aiActionApplied: String
+  createdAt: DateTime!
+  createdBy: User!
+  
+  # Content (expensive)
+  crdtState: Bytes
+}
+
+type VersionConnection {
+  edges: [VersionEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type VersionEdge {
+  node: Version!
+  cursor: String!
+}
+
+input CreateVersionInput {
+  documentId: UUID!
+  label: String
+  source: VersionSource!
+}
+
+input RestoreVersionInput {
+  documentId: UUID!
+  versionId: UUID!
+}
+
+# ============================================================================
+# AI SESSION TYPES
+# ============================================================================
+
+type AISession {
+  id: UUID!
+  mode: AIMode!
+  selectionStart: Int
+  selectionEnd: Int
+  selectedText: String
+  provider: String!
+  model: String!
+  iterationCount: Int!
+  qualityScores: [Float!]!
+  finalScore: Float
+  inputTokens: Int!
+  outputTokens: Int!
+  estimatedCost: Float!
+  status: AISessionStatus!
+  errorMessage: String
+  createdAt: DateTime!
+  completedAt: DateTime
+  
+  # Relationships
+  document: Document!
+  messages: [AIMessage!]!
+}
+
+type AISessionConnection {
+  edges: [AISessionEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type AISessionEdge {
+  node: AISession!
+  cursor: String!
+}
+
+type AIMessage {
+  id: UUID!
+  role: MessageRole!
+  content: String!
+  iterationNumber: Int!
+  tokenCount: Int!
+  createdAt: DateTime!
+}
+
+input StartAISessionInput {
+  documentId: UUID!
+  mode: AIMode!
+  selectionStart: Int
+  selectionEnd: Int
+  selectedText: String
+  customPrompt: String # For advanced users
+}
+
+type AIStreamEvent {
+  sessionId: UUID!
+  event: AIStreamEventType!
+  content: String
+  iterationNumber: Int
+  qualityScore: Float
+  isComplete: Boolean!
+}
+
+enum AIStreamEventType {
+  CONTENT
+  QUALITY_CHECK
+  ITERATION_START
+  COMPLETE
+  ERROR
+}
+
+# ============================================================================
+# ANALYTICS TYPES
+# ============================================================================
+
+type AnalyticsDashboard {
+  period: AnalyticsPeriod!
+  writingStats: WritingStats!
+  aiUsageStats: AIUsageStats!
+  learningStats: LearningStats!
+  dailyActivity: [DailyActivity!]!
+}
+
+type WritingStats {
+  totalWords: Int!
+  wordsTrend: Float! # Percentage change from previous period
+  documentsCreated: Int!
+  averageSessionMinutes: Float!
+  mostProductiveHour: Int # 0-23
+  topTags: [TagCount!]!
+}
+
+type LearningStats {
+  modulesCompleted: Int!
+  currentStreak: Int!
+  longestStreak: Int!
+  xpEarned: Int!
+  skillProgress: [SkillProgress!]!
+}
+
+type DailyActivity {
+  date: DateTime!
+  wordCount: Int!
+  aiSessionsCount: Int!
+  learningMinutes: Int!
+}
+
+type TagCount {
+  tag: String!
+  count: Int!
+}
+
+type SkillProgress {
+  skill: String!
+  level: Int!
+  progressPercent: Float!
+}
+
+enum AnalyticsPeriod {
+  DAY
+  WEEK
+  MONTH
+  YEAR
+  ALL_TIME
+}
+
+input TrackEventInput {
+  eventType: String!
+  category: EventCategory!
+  documentId: UUID
+  properties: JSON
+}
+
+# ============================================================================
+# LEARNING TYPES
+# ============================================================================
+
+type LearningPath {
+  id: UUID!
+  title: String!
+  description: String!
+  category: LearningCategory!
+  difficulty: LearningDifficulty!
+  estimatedMinutes: Int!
+  source: String!
+  sourceUrl: String
+  isPremium: Boolean!
+  
+  # Relationships
+  modules: [LearningModule!]!
+  
+  # User-specific
+  userProgress: LearningProgress
+}
+
+type LearningModule {
+  id: UUID!
+  title: String!
+  description: String!
+  contentHtml: String!
+  estimatedMinutes: Int!
+  order: Int!
+  
+  # Interactive elements
+  exercises: [Exercise!]!
+}
+
+type Exercise {
+  id: UUID!
+  type: ExerciseType!
+  prompt: String!
+  options: [String!] # For multiple choice
+  correctAnswer: String
+  explanation: String!
+}
+
+enum ExerciseType {
+  MULTIPLE_CHOICE
+  FILL_IN_BLANK
+  FREE_WRITE
+  IDENTIFY_ERROR
+}
+
+type LearningProgress {
+  id: UUID!
+  path: LearningPath!
+  completedModuleIds: [UUID!]!
+  currentModuleId: UUID
+  progressPercent: Float!
+  xpEarned: Int!
+  streakDays: Int!
+  status: LearningStatus!
+  lastActivityAt: DateTime!
+  completedAt: DateTime
+}
+
+input CompleteModuleInput {
+  pathId: UUID!
+  moduleId: UUID!
+  exerciseResults: [ExerciseResultInput!]!
+}
+
+input ExerciseResultInput {
+  exerciseId: UUID!
+  userAnswer: String!
+  isCorrect: Boolean!
+  timeSpentSeconds: Int!
+}
+
+# ============================================================================
+# COLLABORATION TYPES
+# ============================================================================
+
+type Collaborator {
+  user: User!
+  permission: CollaboratorPermission!
+  joinedAt: DateTime!
+}
+
+enum CollaboratorPermission {
+  VIEW
+  EDIT
+  ADMIN
+}
+
+input ShareDocumentInput {
+  documentId: UUID!
+  userEmail: String
+  permission: CollaboratorPermission!
+  generateLink: Boolean
+}
+
+type ShareDocumentResult {
+  document: Document!
+  shareLink: String # If generateLink was true
+}
+
+# ============================================================================
+# PAGINATION
+# ============================================================================
+
+type PageInfo {
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+  endCursor: String
+}
+
+# ============================================================================
+# AUTHENTICATION TYPES
+# ============================================================================
+
+type AuthPayload {
+  accessToken: String!
+  refreshToken: String!
+  expiresIn: Int!
+  user: User!
+}
+
+input LoginInput {
+  email: String!
+  password: String!
+  mfaCode: String
+}
+
+input RegisterInput {
+  email: String!
+  password: String!
+  displayName: String!
+}
+
+input RefreshTokenInput {
+  refreshToken: String!
+}
+
+# ============================================================================
+# SUBSCRIPTION (PREMIUM) TYPES
+# ============================================================================
+
+type SubscriptionPlan {
+  id: String!
+  name: String!
+  tier: UserTier!
+  priceMonthly: Float!
+  priceYearly: Float!
+  features: [String!]!
+}
+
+type SubscriptionStatus {
+  isActive: Boolean!
+  tier: UserTier!
+  expiresAt: DateTime
+  cancelAtPeriodEnd: Boolean!
+  paymentMethod: PaymentMethod
+}
+
+type PaymentMethod {
+  type: String!
+  lastFour: String
+  expiryMonth: Int
+  expiryYear: Int
+}
+
+input CreateSubscriptionInput {
+  planId: String!
+  paymentMethodToken: String!
+  billingCycle: BillingCycle!
+}
+
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+}
+
+type CreateSubscriptionResult {
+  subscription: SubscriptionStatus!
+  clientSecret: String # For payment confirmation
+}
+
+# ============================================================================
+# QUERIES
+# ============================================================================
+
+type Query {
+  # User
+  me: User!
+  
+  # Documents
+  document(id: UUID!): Document
+  documents(
+    first: Int
+    after: String
+    archived: Boolean
+    search: String
+    tags: [String!]
+    format: DocumentFormat
+  ): DocumentConnection!
+  
+  # Search (semantic + keyword)
+  searchDocuments(query: String!, limit: Int): [Document!]!
+  
+  # Versions
+  version(id: UUID!): Version
+  documentVersions(documentId: UUID!, first: Int, after: String): VersionConnection!
+  
+  # AI
+  aiSession(id: UUID!): AISession
+  recentAISessions(first: Int): [AISession!]!
+  
+  # Analytics
+  analytics(period: AnalyticsPeriod!): AnalyticsDashboard!
+  writingGoal: WritingGoal
+  
+  # Learning
+  learningPaths(category: LearningCategory, difficulty: LearningDifficulty): [LearningPath!]!
+  learningPath(id: UUID!): LearningPath
+  myLearningProgress: [LearningProgress!]!
+  
+  # Subscription
+  subscriptionPlans: [SubscriptionPlan!]!
+  mySubscription: SubscriptionStatus
+}
+
+type WritingGoal {
+  dailyWordTarget: Int!
+  currentProgress: Int!
+  streakDays: Int!
+}
+
+# ============================================================================
+# MUTATIONS
+# ============================================================================
+
+type Mutation {
+  # Authentication
+  register(input: RegisterInput!): AuthPayload!
+  login(input: LoginInput!): AuthPayload!
+  refreshToken(input: RefreshTokenInput!): AuthPayload!
+  logout: Boolean!
+  
+  # User
+  updateUser(input: UpdateUserInput!): User!
+  updatePassword(input: UpdatePasswordInput!): Boolean!
+  enableMFA: MFASetup!
+  verifyMFA(code: String!): Boolean!
+  disableMFA(code: String!): Boolean!
+  deleteAccount(password: String!): Boolean!
+  
+  # Documents
+  createDocument(input: CreateDocumentInput!): Document!
+  updateDocument(id: UUID!, input: UpdateDocumentInput!): Document!
+  deleteDocument(id: UUID!): Boolean!
+  restoreDocument(id: UUID!): Document!
+  syncDocument(input: SyncDocumentInput!): SyncDocumentResult!
+  
+  # Versions
+  createVersion(input: CreateVersionInput!): Version!
+  restoreVersion(input: RestoreVersionInput!): Document!
+  
+  # AI
+  startAISession(input: StartAISessionInput!): AISession!
+  cancelAISession(sessionId: UUID!): AISession!
+  acceptAISuggestion(sessionId: UUID!): Document!
+  rejectAISuggestion(sessionId: UUID!): AISession!
+  
+  # Analytics
+  trackEvent(input: TrackEventInput!): Boolean!
+  setWritingGoal(dailyWordTarget: Int!): WritingGoal!
+  
+  # Learning
+  startLearningPath(pathId: UUID!): LearningProgress!
+  completeModule(input: CompleteModuleInput!): LearningProgress!
+  resetLearningProgress(pathId: UUID!): Boolean!
+  
+  # Collaboration
+  shareDocument(input: ShareDocumentInput!): ShareDocumentResult!
+  revokeShare(documentId: UUID!, userId: UUID): Boolean!
+  
+  # Subscription
+  createSubscription(input: CreateSubscriptionInput!): CreateSubscriptionResult!
+  cancelSubscription: SubscriptionStatus!
+  updatePaymentMethod(paymentMethodToken: String!): PaymentMethod!
+}
+
+type MFASetup {
+  secret: String!
+  qrCodeUrl: String!
+  backupCodes: [String!]!
+}
+
+# ============================================================================
+# SUBSCRIPTIONS (REALTIME)
+# ============================================================================
+
+type Subscription {
+  # Document sync (for collaboration)
+  documentUpdated(documentId: UUID!): DocumentUpdate!
+  
+  # AI streaming response
+  aiStream(sessionId: UUID!): AIStreamEvent!
+  
+  # Presence (who's viewing/editing)
+  documentPresence(documentId: UUID!): PresenceUpdate!
+}
+
+type DocumentUpdate {
+  documentId: UUID!
+  crdtUpdate: Bytes!
+  updatedBy: User!
+  timestamp: DateTime!
+}
+
+type PresenceUpdate {
+  documentId: UUID!
+  users: [UserPresence!]!
+}
+
+type UserPresence {
+  user: User!
+  cursorPosition: Int
+  isEditing: Boolean!
+  lastSeenAt: DateTime!
+}
